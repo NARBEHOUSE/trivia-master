@@ -1,0 +1,2 @@
+# Store text files with LF line endings, whatever the computer's Git settings.
+* text=auto

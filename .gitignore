@@ -1,0 +1,8 @@
+# Windows and editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Made by .github/publish.cjs (the Pages workflow; --list for local offline tests).
+/offline.json
+/_site/
