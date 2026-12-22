@@ -36,7 +36,7 @@ settings.gamesSource = readStore('trivia_games_source', 'ALL');
 if (!['ALL','Local','Online'].includes(settings.gamesSource)) settings.gamesSource = 'ALL';
 const state = {
     settings, score:0, streak:0, level:1, currentCategory:null, questions:[], currentQuestionIndex:0,
-    categoryPage:0, gamePage:0, answerLocked:false, advancePending:false, isPaused:false,
+    categoryPage:0, gamePage:0, answerLocked:false, replayFeedback:false, isPaused:false,
     timers:{}, rung:0, gameStartTime:0, questionStartTime:0, activeElements:[], currentIndex:-1
 };
 let TRIVIA_DATA = {};
@@ -50,7 +50,51 @@ function speak(text) {
     return adapter.active ? adapter.announce(text) : NarbeVoiceManager.speak(text);
 }
 
+// Questions and feedback are part of the quiz, independent of the scan-label
+// preference. Hold only automatic scanning. Switch and pointer input still work.
+let narration = null;
+function clearNarration() {
+    if (!narration) return;
+    clearTimeout(narration.timer);
+    narration = null;
+    updateHeld();
+}
+function narrate(text, advance = false) {
+    clearNarration();
+    const current = narration = {reading:true};
+    const began = performance.now();
+    updateHeld();
+    const ticket = speak(text);
+    function settled(result) {
+        if (narration !== current) return;
+        const elapsed = performance.now() - began;
+        // The shared voice manager may time out while a slow native voice is
+        // still speaking. Give it time to finish, bounded for broken engines.
+        if (result?.reason === 'timeout' && result.started &&
+            window.speechSynthesis?.speaking && elapsed < 60000) {
+            current.timer = setTimeout(() => settled(result), 120);
+            return;
+        }
+        current.reading = false;
+        if (!advance) return clearNarration();
+
+        // Keep the original 1.5 s minimum and a small gap after spoken feedback.
+        const gap = result?.started && ['end','timeout'].includes(result.reason) ? 400 : 0;
+        const delay = Math.max(1500 - elapsed, gap);
+        current.timer = setTimeout(() => {
+            if (narration !== current) return;
+            clearNarration();
+            if (state.isPaused || !state.answerLocked || settings.pressNext) return;
+            // A slower reading voice must not reduce the end-of-round bonus.
+            state.gameStartTime += Math.max(0, elapsed + delay - 1500);
+            nextQuestion();
+        }, delay);
+    }
+    Promise.resolve(ticket?.finished).then(settled, () => settled());
+}
+
 function showScreen(screenId) {
+    clearNarration();
     screens.forEach(s => s.classList.toggle('active', s.id === screenId));
     header.classList.toggle('hidden', screenId !== 'game-screen');
     document.body.dataset.screen = screenId;
@@ -326,7 +370,7 @@ function getScannables() {
 }
 
 function updateHeld() {
-    adapter.setInputHeld(input.enter || (input.space && !input.brake) || input.mediaRest);
+    adapter.setInputHeld(input.enter || (input.space && !input.brake) || input.mediaRest || !!narration);
 }
 function isReadout(element) {
     return element?.id === 'media-container' || element?.id === 'question-text-wrapper';
@@ -489,10 +533,7 @@ function setupEventListeners() {
         } else if (action === 'resume') {
             togglePause();
         } else if (action === 'quit') {
-            // Drop an answer still waiting to move on, or it would pull the player back into the round
-            clearTimeout(state.timers.advance);
-            state.timers.advance = null;
-            state.advancePending = false;
+            state.replayFeedback = false;
             state.isPaused = false;
             byId('pause-overlay').classList.add('hidden');
             byId('media-container').replaceChildren();
@@ -512,7 +553,7 @@ function setupEventListeners() {
             updateSettingsUI();
             showScreen('settings-screen');
         } else if (action === 'exit-game') {
-            clearTimeout(state.timers.advance);
+            clearNarration();
             speak("Exiting to Hub");
             setTimeout(() => {
                 if (window.parent && window.parent !== window) {
@@ -626,7 +667,7 @@ function setupEventListeners() {
             loadGamesList();
         } else if (action === 'repeat-question') {
             const q = state.questions[state.currentQuestionIndex];
-            speak(q.question);
+            narrate(q.question, state.answerLocked && !settings.pressNext);
         } else if (action === 'play-again') {
             startGame(state.currentCategory);
         }
@@ -977,8 +1018,7 @@ function startGame(category) {
     if (!state.questions.length) { speak('No questions here. Choose another category.'); return; }
     state.rung = 0;
     state.level = 1;
-    state.answerLocked = state.advancePending = false;
-    clearTimeout(state.timers.advance);
+    state.answerLocked = state.replayFeedback = false;
 
     // Track usage for selected questions
     updateQuestionUsage(state.questions);
@@ -1116,7 +1156,7 @@ function loadQuestion() {
     state.questionStartTime = Date.now();
     adjustQuestionFontSize();
     resetScanning();
-    speak(q.question);
+    narrate(q.question);
 }
 function animateScoreUpdate(points) {
     const hud = document.getElementById('score-display');
@@ -1186,7 +1226,7 @@ function handleAnswer(btn) {
         audio.playWrong();
         resetScanning();
         feedback.textContent = 'Try again. Your stars are safe.';
-        speak(feedback.textContent);
+        narrate(feedback.textContent);
         return;
     }
 
@@ -1234,17 +1274,12 @@ function handleAnswer(btn) {
     next.hidden = !settings.pressNext;
     next.textContent = state.currentQuestionIndex+1===state.questions.length ? 'See Results' : 'Next Question';
     resetScanning();
-    speak(message);
-    // Standard automatic pace remains 1.5 s. While paused only Continue can resume it.
-    if (!settings.pressNext) state.timers.advance = setTimeout(() => {
-        if (state.isPaused) state.advancePending = true;
-        else nextQuestion();
-    },1500);
+    narrate(message, !settings.pressNext);
 }
 function nextQuestion() {
     if (!state.answerLocked || state.isPaused) return;
-    clearTimeout(state.timers.advance);
-    state.advancePending = false;
+    clearNarration();
+    state.replayFeedback = false;
     state.currentQuestionIndex++;
     loadQuestion();
 }
@@ -1278,7 +1313,7 @@ function endGame() {
         (timeBonus ? ' · Includes '+timeBonus+' bonus points' : '');
     showScreen('end-screen');
     audio.playFanfare();
-    speak(title+' '+final+(record ? '. New best.' : ''));
+    narrate(title+' '+final+(record ? '. New best.' : ''));
 }
 
 function updateHUD() {
@@ -1311,6 +1346,8 @@ function togglePause() {
     byId('pause-overlay').classList.toggle('hidden',!state.isPaused);
     if (state.isPaused) {
         byId('media-container').querySelectorAll('audio,video').forEach(el=>el.pause());
+        state.replayFeedback = state.answerLocked && !!narration?.reading && NarbeVoiceManager.getSettings().ttsEnabled;
+        clearNarration();
         state.pausedAt = Date.now();
         resetScanning();
         speak('Game Paused');
@@ -1320,11 +1357,15 @@ function togglePause() {
     const paused = Date.now()-state.pausedAt;
     state.gameStartTime += paused;
     state.questionStartTime += paused;
-    if (state.advancePending || state.answerLocked) {
-        clearTimeout(state.timers.advance);
+    if (state.answerLocked) {
+        byId('next-question-btn').hidden = !settings.pressNext;
+        if (state.replayFeedback && NarbeVoiceManager.getSettings().ttsEnabled) {
+            state.replayFeedback = false;
+            resetScanning();
+            narrate(byId('feedback-message').textContent, !settings.pressNext);
+            return;
+        }
         if (!settings.pressNext) return nextQuestion();
-        byId('next-question-btn').hidden = false;
-        state.advancePending = false;
     }
     resetScanning();
     speak('Game Resumed');
