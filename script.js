@@ -699,7 +699,7 @@ let libraryRequest = 0;
 let quizRequest = 0;
 
 // Keep this fallback in sync with the public quiz manifest. Personal collections stay on the PC.
-const shippedQuizzes = ["Geography","History","Influencers","Math","Pop Culture","Science","Sports","TV"];
+const shippedQuizzes = ["Geography","History","Math","Pop Culture","Science","Sports","TV"];
 function playableQuestion(q) {
     return typeof q?.question === 'string' && q.question.trim().length > 0 &&
         Array.isArray(q.choices) && q.choices.length > 0;
@@ -728,7 +728,9 @@ async function builtInQuizzes() {
         const response = await fetch('games_manifest.json',{cache:'no-cache'});
         if (!response.ok) throw Error('Quiz list unavailable');
         const data = await response.json();
-        const entries = data.filter(game=>typeof game?.path==='string' && game.path && game.name);
+        // Older cached manifests can still contain retired collections. Only ship general quizzes.
+        const allowed = new Set(shippedQuizzes.map(file=>'trivia_games/'+file+'.json'));
+        const entries = data.filter(game=>allowed.has(game?.path) && game.name);
         if (entries.length) return entries.map(({name,path,image})=>({type:'online',name,path,image}));
     } catch { /* The on-disk index below also works without cover images. */ }
     return shippedQuizzes.map(file=>({
