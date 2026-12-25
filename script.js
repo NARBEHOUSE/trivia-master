@@ -160,6 +160,11 @@ function updateSettingsUI() {
     byId('quality-status').textContent = graphics.label().replace('Graphics quality: ','');
     byId('games-source-status').textContent = {ALL:'All', Local:'Saved', Online:'Built-in'}[settings.gamesSource];
     byId('speed-status').textContent = scan.scanInterval/1000+' s';
+    const {scan:advance, select} = window.NarbeSwitchInput.hints();
+    byId('trivia-switch-guide').textContent = window.NarbeSwitchInput.menuHint() +
+        ' Pause comes after the answers. Video clues come first. ' + (scan.autoScan
+          ? select + ' continues past a clue.'
+          : advance + ' moves on. ' + select + ' replays a clue or chooses an answer.');
     byId('autoscan-status').textContent = scan.autoScan ? 'On · One Switch' : 'Off · Two Switches';
 }
 function savePreferences() {
@@ -271,17 +276,25 @@ function youtubeStill(clip, className) {
 
 // Set permissions and URL before insertion so playback starts only once.
 function createPlayer(src, type, title) {
+    // Keep switch focus on the game's Replay, Choose and Next actions.
+    // Native fullscreen controls and embedded site links can capture a switch.
+    const desktop = !!window.NarbeSwitchInput?.desktop;
     if (type === 'file') {
         const video = document.createElement('video');
         video.src = src;
         video.autoplay = video.loop = video.playsInline = true;
-        video.controls = true;
+        video.controls = !desktop;
+        if (desktop) video.inert = true;
         return video;
     }
     const frame = document.createElement('iframe');
+    if (desktop) {
+        frame.inert = true;
+        frame.style.pointerEvents = 'none';
+    }
     frame.title = title;
     frame.tabIndex = -1;
-    frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    frame.allow = desktop ? 'autoplay; encrypted-media' : 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
     if (type === 'youtube') {
         const clip = youtubeClip(src);
@@ -298,6 +311,30 @@ function createPlayer(src, type, title) {
     return frame;
 }
 
+function playLocalClip(clip, automatic) {
+    const replay = byId('video-replay');
+    replay.textContent = 'Replay';
+    replay.ariaLabel = 'Replay video';
+    delete clip.dataset.needsPlay;
+    if (!automatic) clip.currentTime = 0;
+    clip.play().catch(error => {
+        if (!clip.isConnected || error.name === 'AbortError') return;
+        // Give Select one explicit playback attempt on an autoplay refusal.
+        // A failed manual attempt must still allow the next choice or answer.
+        if (automatic && error.name === 'NotAllowedError') {
+            clip.dataset.needsPlay = 'true';
+            replay.textContent = 'Play';
+            replay.ariaLabel = 'Play video';
+            speak('Select to play the video.');
+        } else speak('Video unavailable.');
+    });
+}
+function replayLocalClip(onlyIfBlocked) {
+    const clip = byId('popup-video-container').querySelector('video');
+    if (!window.NarbeSwitchInput?.desktop || !clip || (onlyIfBlocked && !clip.dataset.needsPlay)) return false;
+    playLocalClip(clip, false);
+    return true;
+}
 function updateImagePopup(el) {
     const popup = byId('image-popup-overlay');
     const image = byId('popup-image');
@@ -320,11 +357,14 @@ function updateImagePopup(el) {
         byId('video-choose').hidden = question;
         byId('video-choose').textContent = question ? '' : 'Choose '+letter;
         byId('video-next').textContent = question ? 'Back to quiz' : 'Next';
+        byId('video-replay').textContent = 'Replay';
         byId('video-replay').ariaLabel = 'Replay '+title;
         bar.hidden = false;
         popup.classList.remove('hidden');
         player.classList.remove('hidden');
-        player.append(createPlayer(videoSrc,videoType,title));
+        const clip = createPlayer(videoSrc,videoType,title);
+        player.append(clip);
+        if (window.NarbeSwitchInput?.desktop && videoType === 'file') playLocalClip(clip, true);
         // A one-second Auto Scan interval can expire before a video answer
         // even starts. Allow a preview, then continue without requiring a choice.
         if (!question && NarbeScanManager.getSettings().autoScan) {
@@ -396,6 +436,7 @@ const adapter = NarbeChoiceScanAdapter.create({
         updateHeld();
     },
     onSelect(item) {
+        if (item.element.dataset.videoSrc && replayLocalClip(true)) return;
         if (input.mediaRest && isReadout(item.element)) {
             // Auto pauses at each media/readout stop until Enter advances once.
             input.mediaRest = false;
@@ -440,8 +481,31 @@ function cancelPress() {
     adapter.cancelInput();
     updateHeld();
 }
+function showTriviaWarning(editor) {
+    const overlay = byId(editor ? 'editor-warning-overlay' : 'load-game-warning-overlay');
+    const message = (editor ? 'The Trivia Editor opens in another window and needs a mouse and keyboard.' :
+        'The file picker opens to choose a custom quiz.') +
+        ' Switch scanning stops there. You may need help to return to the game.';
+    overlay.querySelector('p').textContent = message;
+    overlay.querySelector('[data-action="' + (editor ? 'open-editor' : 'proceed-load-game') + '"]').textContent =
+        editor ? 'Open Trivia Editor' : 'Choose Quiz File';
+    overlay.classList.remove('hidden');
+    resetScanning({fresh:true});
+    const ticket = NarbeVoiceManager.speak(message, {force:true});
+    NarbeChoiceScanAdapter.holdForSpeech(ticket, message);
+}
+function cancelTriviaWarning(e) {
+    if (!['Escape','BrowserBack','Backspace'].includes(e.code)) return false;
+    const panel = activePanel();
+    if (!['editor-warning-overlay','load-game-warning-overlay'].includes(panel?.id)) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) panel.querySelector('[data-action^="cancel-"]').click();
+    return true;
+}
 function setupEventListeners() {
     document.addEventListener('keydown',e => {
+        if (cancelTriviaWarning(e)) return;
         if (!['Space','Enter','NumpadEnter'].includes(e.code)) return;
         e.preventDefault();
         if (e.repeat) return;
@@ -473,7 +537,9 @@ function setupEventListeners() {
         e.preventDefault();
         updateHeld();
     });
-    byId('video-replay').addEventListener('click',()=>updateImagePopup(highlighted));
+    byId('video-replay').addEventListener('click',()=>{
+        if (!replayLocalClip(false)) updateImagePopup(highlighted);
+    });
     byId('video-next').addEventListener('click',()=>adapter.step(1));
     byId('video-choose').addEventListener('click',()=>{
         if (highlighted?.dataset.action === 'answer') highlighted.click();
@@ -590,9 +656,7 @@ function setupEventListeners() {
         } else if (action === 'next-question') {
             nextQuestion();
         } else if (action === 'open-editor-confirm') {
-            document.getElementById('editor-warning-overlay').classList.remove('hidden');
-            resetScanning();
-            speak("The game editor requires a mouse and keyboard. Switch controls will stop. Cancel or continue.");
+            showTriviaWarning(true);
         } else if (action === 'cancel-editor') {
             document.getElementById('editor-warning-overlay').classList.add('hidden');
             resetScanning();
@@ -601,9 +665,7 @@ function setupEventListeners() {
             window.open('trivia editor/index.html', '_blank', 'noopener');
             resetScanning();
         } else if (action === 'open-load-game-warning') {
-            document.getElementById('load-game-warning-overlay').classList.remove('hidden');
-            resetScanning();
-            speak("Warning. Selecting a custom game file requires mouse input.");
+            showTriviaWarning(false);
         } else if (action === 'cancel-load-game') {
             document.getElementById('load-game-warning-overlay').classList.add('hidden');
             resetScanning();
@@ -851,9 +913,10 @@ function triggerFileLoad() {
                         showLibraryError('This file has no playable questions. Choose another quiz.');
                     }
                 } catch (ex) {
-                    alert("Invalid JSON file");
+                    showLibraryError('This file could not be loaded. Choose a quiz in JSON format.');
                 }
             };
+            reader.onerror = () => showLibraryError('This quiz could not be read. Choose another file.');
             reader.readAsText(file);
         }
         // Reset the input value so the same file can be selected again

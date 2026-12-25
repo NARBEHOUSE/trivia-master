@@ -1,6 +1,10 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <script src="/bennyshub/shared/switch-input.js?v=20261225"></script>
+  <script src="/bennyshub/shared/switch-runtime.js?v=20261225"></script>
+  <script src="/bennyshub/shared/aim-pause.js?v=20261225"></script>
+  <script src="/bennyshub/shared/shot.js?v=20261225"></script>
   <script src="/bennyshub/shared/usage-analytics.js" defer></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -68,7 +72,7 @@
             <h2>How to Play</h2>
             <div class="instructions">
                 <button class="scannable" data-action="read"><strong>Choose a quiz</strong>Change Mode on the main menu, then select a game, category and answer.</button>
-                <button class="scannable" data-action="read"><strong>Switches</strong>Space moves. Enter selects. With Auto Scan, use Enter alone. Pause comes after the answers. Video clues come first. Space moves on. Enter replays a clue or chooses an answer. In Auto Scan, Enter continues past a clue.</button>
+                <button class="scannable" data-action="read"><strong>Switches</strong><span id="trivia-switch-guide">Choose a clue or an answer.</span></button>
                 <button class="scannable" data-action="read"><strong>Standard</strong>Answer up to 20 questions. Earn extra points for speed and streaks. There is no time limit.</button>
                 <button class="scannable" data-action="read"><strong>Prize Ladder</strong>Climb up to ten steps for points. Every third step is safe. A miss returns you to the last safe step. Take your time.</button>
                 <button class="scannable" data-action="read"><strong>Star Hunt</strong>Collect up to five stars. A miss lets you try again. No points lost and no clock.</button>
@@ -193,18 +197,18 @@
     </div>
 
     <!-- Load shared voice manager first -->
-    <script src="/bennyshub/shared/platform.js"></script>
+    <script src="/bennyshub/shared/platform.js?v=20261225"></script>
     <script src="/bennyshub/shared/graphics-quality.js"></script>
-    <script src="/bennyshub/shared/scan-status-badge.js"></script>
-    <script src="/bennyshub/shared/choice-scan.js"></script>
-    <script src="/bennyshub/shared/choice-scan-adapter.js"></script>
+    <script src="/bennyshub/shared/scan-status-badge.js?v=20261225"></script>
+    <script src="/bennyshub/shared/choice-scan.js?v=20261225"></script>
+    <script src="/bennyshub/shared/choice-scan-adapter.js?v=20261225"></script>
     <link rel="stylesheet" href="/bennyshub/shared/scan-status-badge.css">
-    <script src="/bennyshub/shared/voice-manager.js"></script>
+    <script src="/bennyshub/shared/voice-manager.js?v=20261225"></script>
 <script src="/bennyshub/shared/communication-channel.js"></script>
 <script src="/bennyshub/shared/communication-speech.js"></script>
     <script src="/bennyshub/shared/ios-audio-fix.js"></script>
-    <script src="/bennyshub/shared/scan-manager.js"></script>
+    <script src="/bennyshub/shared/scan-manager.js?v=20261225"></script>
     <script src="studio.js?v=2026.12.22.1"></script>
-    <script src="script.js?v=2026.12.23.1"></script>
+    <script src="script.js?v=20261225"></script>
 </body>
 </html>
